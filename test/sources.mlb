@@ -1,0 +1,16 @@
+(* Test executable basis: the mincostflow library (which pulls in the vendored
+   sml-graph and, nested under it, sml-pqueue) plus the harness, helpers, and
+   per-feature suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/mincostflow.mlb
+
+harness.sml
+support.sml
+test_basic.sml
+test_routing.sml
+test_target.sml
+test_conservation.sml
+test_determinism.sml
+entry.sml
+main.sml
