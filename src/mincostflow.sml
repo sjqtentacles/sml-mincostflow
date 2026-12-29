@@ -36,11 +36,10 @@ struct
   (* edges are stored newest-first; `make`/`addEdge` are persistent. *)
   type t = { n : int, edges : edge list }
 
-  (* A finite "infinity" for SPFA distances. Costs are non-negative and a
-     simple path visits at most n vertices, so a real path cost is far below
-     this; INF + (a per-edge cost) must not overflow MLton's 32-bit Int, so we
-     stay an order of magnitude under Int.maxInt (~2.1e9). *)
-  val inf = 1000000000  (* 1e9; INF + cost stays < 2^31 - 1 *)
+  (* Distances, the flow value and the total cost are summed in IntInf, so only
+     a final result that does not fit `int` is an error. *)
+  fun toInt (i : IntInf.int) =
+    IntInf.toInt i handle Overflow => raise MinCostFlow "integer overflow"
 
   fun make n =
     if n < 0 then raise MinCostFlow "negative vertex count"
@@ -108,13 +107,14 @@ struct
 
   (* SPFA shortest path by cost from s in the residual graph, over arcs with
      residual capacity > 0. Returns SOME prevArc (arc id used to enter each
-     vertex, ~1 if none) when t is reachable, NONE otherwise. *)
+     vertex, ~1 if none) when t is reachable, NONE otherwise. A vertex is
+     reached once it has a distance (SOME); no cost stands for "unreachable". *)
   fun spfa {eTo, eCap, eCost, head} (n, s, t) =
     let
-      val dist = Array.array (n, inf)
+      val dist = Array.array (n, NONE : IntInf.int option)
       val inQ  = Array.array (n, false)
       val prevArc = Array.array (n, ~1)
-      val () = Array.update (dist, s, 0)
+      val () = Array.update (dist, s, SOME 0)
       (* simple FIFO queue as two lists (front, back-reversed) *)
       fun push (v, (front, back)) =
         if Array.sub (inQ, v) then (front, back)
@@ -129,10 +129,13 @@ struct
              else
                let
                  val v = Array.sub (eTo, arc)
-                 val nd = du + Array.sub (eCost, arc)
+                 val nd = du + IntInf.fromInt (Array.sub (eCost, arc))
+                 val closer = case Array.sub (dist, v) of
+                                  NONE => true
+                                | SOME d => nd < d
                in
-                 if nd < Array.sub (dist, v) then
-                   ( Array.update (dist, v, nd)
+                 if closer then
+                   ( Array.update (dist, v, SOME nd)
                    ; Array.update (prevArc, v, arc)
                    ; push (v, acc) )
                  else acc
@@ -143,10 +146,10 @@ struct
             NONE => ()
           | SOME (u, q') =>
               ( Array.update (inQ, u, false)
-              ; loop (relaxFrom (u, Array.sub (dist, u), q')) )
+              ; loop (relaxFrom (u, valOf (Array.sub (dist, u)), q')) )
       val () = loop (push (s, ([], [])))
     in
-      if Array.sub (dist, t) >= inf then NONE else SOME prevArc
+      if isSome (Array.sub (dist, t)) then SOME prevArc else NONE
     end
 
   (* The tail (source endpoint) of an arc is the head of its paired reverse
@@ -154,7 +157,7 @@ struct
   fun arcTail (eTo, arc) =
     Array.sub (eTo, arc + (if arc mod 2 = 0 then 1 else ~1))
 
-  (* Bottleneck residual capacity along the prevArc chain from s to t. *)
+  (* Bottleneck residual capacity along the prevArc chain from s to t (s <> t). *)
   fun bottleneck (eCap, eTo, prevArc, s, t) =
     let
       fun go (v, acc) =
@@ -163,7 +166,7 @@ struct
           let val arc = Array.sub (prevArc, v)
           in go (arcTail (eTo, arc), Int.min (acc, Array.sub (eCap, arc))) end
     in
-      go (t, inf)
+      go (t, Array.sub (eCap, Array.sub (prevArc, t)))
     end
 
   (* Push `f` units along the prevArc chain from s to t, updating residuals. *)
@@ -185,7 +188,7 @@ struct
     end
 
   (* Core driver: repeatedly find a min-cost augmenting path and push flow, up
-     to `limit` total units (use a huge limit for "max flow"). Returns the
+     to `limit` total units (NONE for "max flow"). Returns the
      residual arrays (mutated in place) together with the achieved flow and
      cost. *)
   fun solve ({n, edges} : t, source, sink, limit) =
@@ -201,20 +204,26 @@ struct
         if v = source then acc
         else
           let val arc = Array.sub (prevArc, v)
-          in pathCost (prevArc, arcTail (eTo, arc), acc + Array.sub (eCost, arc)) end
-      fun loop (flow, cost) =
-        if flow >= limit orelse source = sink then (flow, cost)
+          in pathCost (prevArc, arcTail (eTo, arc), 
+                       acc + IntInf.fromInt (Array.sub (eCost, arc))) end
+      fun atLimit flow =
+        case limit of NONE => false | SOME l => flow >= IntInf.fromInt l
+      fun loop (flow : IntInf.int, cost : IntInf.int) =
+        if atLimit flow orelse source = sink then (flow, cost)
         else
           case spfa pq (n, source, sink) of
               NONE => (flow, cost)
             | SOME prevArc =>
                 let
                   val cap = bottleneck (eCap, eTo, prevArc, source, sink)
-                  val f = Int.min (cap, limit - flow)
+                  (* flow < l here, so both conversions fit *)
+                  val f = case limit of
+                              NONE => cap
+                            | SOME l => Int.min (cap, l - IntInf.toInt flow)
                   val pc = pathCost (prevArc, sink, 0)
                   val () = pushFlow (eCap, eTo, prevArc, source, sink, f)
                 in
-                  loop (flow + f, cost + f * pc)
+                  loop (flow + IntInf.fromInt f, cost + IntInf.fromInt f * pc)
                 end
       val (flow, cost) = loop (0, 0)
     in
@@ -222,36 +231,30 @@ struct
         edgesOldestFirst = edgesOldestFirst }
     end
 
-  (* A limit large enough to never bind for "max flow": total of all original
-     capacities (any flow value is at most this). *)
-  fun capSum edges =
-    List.foldl (fn ({cap, ...} : edge, acc) => acc + cap) 0 edges
-
-  fun minCostMaxFlow (g as {edges, ...} : t) {source, sink} =
+  fun minCostMaxFlow (g : t) {source, sink} =
     let
-      val limit = capSum edges + 1
-      val {flow, cost, ...} = solve (g, source, sink, limit)
+      val {flow, cost, ...} = solve (g, source, sink, NONE)
     in
-      {flow = flow, cost = cost}
+      {flow = toInt flow, cost = toInt cost}
     end
 
   fun minCostFlow (g : t) {source, sink, target} =
     if target < 0 then raise MinCostFlow "negative target"
     else
       let
-        val {flow, cost, ...} = solve (g, source, sink, target)
+        val {flow, cost, ...} = solve (g, source, sink, SOME target)
       in
-        if flow >= target then SOME {flow = flow, cost = cost} else NONE
+        if flow >= IntInf.fromInt target
+        then SOME {flow = target, cost = toInt cost} else NONE
       end
 
   (* Solve for the min-cost max flow, then read each original edge's flow as
      (original cap - residual forward cap), and report in ascending (from, to)
      order with parallel edges grouped. *)
-  fun edgeFlows (g as {edges, ...} : t) {source, sink} =
+  fun edgeFlows (g : t) {source, sink} =
     let
-      val limit = capSum edges + 1
       val {res = {eCap, ...}, edgesOldestFirst, ...} =
-        solve (g, source, sink, limit)
+        solve (g, source, sink, NONE)
       val flows =
         #2 (List.foldl
               (fn ({from, to, cap, cost} : edge, (k, acc)) =>

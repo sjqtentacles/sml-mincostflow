@@ -9,6 +9,7 @@ harness.sml
 support.sml
 test_basic.sml
 test_routing.sml
+test_large.sml
 test_target.sml
 test_conservation.sml
 test_determinism.sml
