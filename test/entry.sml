@@ -4,6 +4,7 @@ fun runAllSuites () =
   ( Harness.reset ()
   ; BasicTests.run ()
   ; RoutingTests.run ()
+  ; LargeTests.run ()
   ; TargetTests.run ()
   ; ConservationTests.run ()
   ; DeterminismTests.run ()

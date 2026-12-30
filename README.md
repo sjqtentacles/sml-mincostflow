@@ -27,7 +27,7 @@ cost.
 
 ## Status
 
-- 32 assertions, green on MLton and Poly/ML.
+- 46 assertions, green on MLton and Poly/ML.
 - Basis-library + vendored `sml-graph` (with `sml-pqueue` nested) only;
   deterministic across compilers, all-integer arithmetic.
 - Vendors `sml-graph` (Layout B) under
@@ -129,7 +129,8 @@ val edgeFlows      : t -> {source : int, sink : int} -> edgeFlow list
   conservation at every non-source/sink node, and `sum (flow * cost) = cost`.
 
 Out-of-range vertices, negative capacities/costs, or a negative `target` raise
-`MinCostFlow`.
+`MinCostFlow`. So does a flow value or total cost that does not fit `int`
+(`MinCostFlow "integer overflow"`).
 
 ### Conventions & algorithm
 
@@ -143,12 +144,12 @@ Out-of-range vertices, negative capacities/costs, or a negative `target` raise
   invariant, so when no augmenting path remains the flow is a min-cost max flow.
 - **Determinism.** Augmenting paths break ties by the ascending-vertex-id rule
   inherited from `sml-graph`, and `edgeFlows` lists edges in ascending
-  `(from, to)` order, so every result is identical across runs and compilers.
-- **Portability.** All arithmetic is integer. To stay within MLton's 32-bit
-  `Int`, keep capacities and costs (and a path's summed cost) comfortably below
-  `Int.maxInt`; the solver uses a finite `INF = 1e9` sentinel for unreachable
-  distances that is safe to add a per-edge cost to without overflow (it never
-  uses `Int.maxInt`). The code uses ASCII `-` for negation throughout and
+  `(from, to)` order, so every result that fits `int` is identical across runs
+  and compilers.
+- **Portability.** All arithmetic is integer. Any capacities and costs that fit
+  `int` are accepted; path costs, the flow value and the total cost are summed
+  in `IntInf`. The returned flow value and total cost must each fit `int`, which
+  is 32-bit under MLton and wider under Poly/ML. The code uses ASCII `-` for negation throughout and
   avoids `ListMergeSort`.
 
 ## Build & test
@@ -161,7 +162,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (32 assertions), pinned to
+Both compilers run the same strict-TDD suite (46 assertions), pinned to
 hand-computed reference values on small hand-built networks:
 
 - **known min-cost max flow** — on a two-path network the max-flow value is 4
@@ -175,6 +176,8 @@ hand-computed reference values on small hand-built networks:
 - **flow conservation** — the reported per-edge flows stay within capacity, are
   conserved at every interior node, carry the flow value out of the source and
   into the sink, and reconcile with the reported total cost;
+- **large values** — capacities and costs up to `Int.maxInt`, and the error for a
+  flow value or total cost that does not fit `int`;
 - **determinism** — repeated calls agree, the answer is independent of
   edge-insertion order, and `edgeFlows` is reproduced identically.
 

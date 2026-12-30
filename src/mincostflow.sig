@@ -29,17 +29,19 @@
 
    Determinism: augmenting paths are chosen by a shortest-cost search with the
    ascending-vertex-id tie-break inherited from sml-graph, and `edgeFlows`
-   reports edges in ascending `(from, to)` order, so every result is identical
-   across runs, machines, and compilers.
+   reports edges in ascending `(from, to)` order, so every result that fits
+   `int` is identical across runs, machines, and compilers.
 
-   Portability: all arithmetic is integer. To stay within MLton's 32-bit
-   `Int`, keep capacities and costs (and their products summed over a path)
-   comfortably below `Int.maxInt`; the solver uses a finite INF sentinel for
-   "unreachable" distances that is safe to add to without overflow.
+   Portability: all arithmetic is integer. Any capacities and costs that fit
+   `int` are accepted; sums are kept in `IntInf`. The flow value and the total
+   cost that are returned must each fit `int`, which is 32-bit under MLton and
+   wider under Poly/ML.
 
    Errors: `make` raises `MinCostFlow` on a negative vertex count; `addEdge`
    raises it on an out-of-range endpoint or a negative capacity/cost; the
-   solver routines raise it on an out-of-range source/sink. *)
+   solver routines raise it on an out-of-range source/sink, and `minCostMaxFlow`
+   and `minCostFlow` raise `MinCostFlow "integer overflow"` when the flow value
+   or the total cost does not fit `int` (`Overflow` is never raised). *)
 
 signature MIN_COST_FLOW =
 sig
